@@ -223,7 +223,7 @@ class Star:
                 freq = freq_hz * (1e6 / 86400.0) # convert to muhz
                 power = 4.0 * sc * np.var(flux * 1e6) / (np.sum(sc) * (freq[1] - freq[0]))
             # cfg.oversampling_factor = 5
-            if cfg.cache_psd:
+            if cfg.cache_PSD:
                 _save_two_columns(freq, power, Path(cfg.inpdir) / f"{self.name}_PS.txt", cfg.overwrite)
 
         # drop nan/inf and zero frequency

@@ -20,5 +20,5 @@ python -m pysyd_v2.cli --star [lc/psd name]
 
 --refine [x] will set the number of iterations the bg fit does after finding a new numax (default 1)
 
---sp [x] changes the percent of (predicted) dnu that the dnu estimator will smooth by. Default 0.1, may want to reduce to 0.05 if echelle looks wrong.
+--sp [x] changes the percent of (predicted) dnu that the dnu estimator will smooth by. Default 0.05
 

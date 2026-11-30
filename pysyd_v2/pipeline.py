@@ -62,7 +62,7 @@ class Config:
     upper_ps: float = None         # --up
     ex_width: float = 1.0          # --ew
     sm_par: float = None           # --sm
-    smooth_ps: float = 0.1 #2.5         # --sp 
+    smooth_ps: float = 0.05 #2.5         # --sp 
     fft: bool = True
     threshold: float = 1.0         # --thresh, fraction of ACF-peak FWHM used for the dnu cutout window
     n_peaks: int = 5               # --peak

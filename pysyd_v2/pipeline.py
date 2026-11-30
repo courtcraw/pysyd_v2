@@ -157,10 +157,15 @@ class Star:
         ps_path = Path(cfg.inpdir) / f"{self.name}_PS.txt"
         lc_path = Path(cfg.inpdir) / f"{self.name}_LC.txt"
 
+        if not ps_path.exists() and not lc_path.exists():
+            print(f"No {self.name}_PS.txt or {self.name}_LC.txt found in {cfg.inpdir}/, trying .csv")
+            ps_path = Path(cfg.inpdir) / f"{self.name}_PS.csv"
+            lc_path = Path(cfg.inpdir) / f"{self.name}_LC.csv"
+
         # if no files, throw error
         if not ps_path.exists() and not lc_path.exists():
             raise FileNotFoundError(
-                f"No {self.name}_PS.txt or {self.name}_LC.txt found in {cfg.inpdir}/"
+                f"No {self.name}_PS.csv or {self.name}_LC.csv found in {cfg.inpdir}/"
             )
 
         if cfg.debug:
@@ -1105,8 +1110,24 @@ def _next_available_path(path, overwrite):
         i += 1
 
 
+# def _load_two_columns(path):
+#     data = np.loadtxt(path)
+#     return data[:, 0], data[:, 1]
+
 def _load_two_columns(path):
-    data = np.loadtxt(path)
+    """First two columns of a text file: whitespace-, tab- or comma-delimited; '#' comments and text header lines are skipped."""
+    rows = []
+    with open(path) as f:
+        for line in f:
+            line = line.split("#", 1)[0].strip()
+            if not line:
+                continue
+            try:
+                a, b = (float(x) for x in line.replace(",", " ").split()[:2])
+            except ValueError:
+                continue # a text header line
+            rows.append((a, b))
+    data = np.array(rows)
     return data[:, 0], data[:, 1]
 
 

@@ -1,6 +1,6 @@
 # How to run this 
 
-Put your lc or psd into the data folder (with _LC.txt or _PS.txt), then run this in the lowest level directory (where data, results, and pysyd_v2 live).
+Put your lc or psd into the data folder (with _LC.txt or _PS.txt, if not then it will try _LC.csv and _PS.csv), then run this in the lowest level directory (where data, results, and pysyd_v2 live).
 
 Run this in the terminal:
 ```

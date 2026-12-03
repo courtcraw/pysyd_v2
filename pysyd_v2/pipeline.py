@@ -180,13 +180,25 @@ class Star:
         if lc_path.exists():
             time, flux = _load_two_columns(lc_path)
             time = time - time.min() # in the case of jd
+            # cadence_diffs = np.diff(time) # days
+            # cadence = np.median(cadence_diffs) # days
+            # if cadence_diffs.std() / cadence > 0.1:  # check if the spread is bigger than 10%
+            #     # if cfg.debug: # this should probably always print as a warning
+            #     print(f"WARNING: time sampling is not uniform (cadence std/median = "
+            #             f"{cadence_diffs.std()/cadence:.2f}). Nyquist/aliasing assumptions below "
+            #             f"may not hold -- check for multi-sector/mixed-cadence data.")
             cadence_diffs = np.diff(time) # days
             cadence = np.median(cadence_diffs) # days
-            if cadence_diffs.std() / cadence > 0.1:  # check if the spread is bigger than 10%
-                # if cfg.debug: # this should probably always print as a warning
-                print(f"WARNING: time sampling is not uniform (cadence std/median = "
-                        f"{cadence_diffs.std()/cadence:.2f}). Nyquist/aliasing assumptions below "
-                        f"may not hold -- check for multi-sector/mixed-cadence data.")
+            # local cadence = median of blocks of 100 time steps (gaps and dropped cadences barely move a block median)
+            nblock = len(cadence_diffs) // 100
+            if nblock > 1:
+                local = np.median(cadence_diffs[:nblock * 100].reshape(nblock, 100), axis=1)
+                off = np.abs(local / cadence - 1) > 0.2         # blocks more than 20% away from the median cadence
+                if off.mean() > 0.05:                           # and they make up more than 5% of the light curve
+                    # if cfg.debug: # this should probably always print as a warning
+                    print(f"WARNING: the cadence is not constant ({100 * off.mean():.0f}% of the light curve differs by more than 20% "
+                          f"from the median of {cadence * 1440:.1f} min; local cadences range {local.min() * 1440:.1f}-{local.max() * 1440:.1f} min). "
+                          f"Nyquist/aliasing assumptions below may not hold -- check for multi-sector/mixed-cadence data.")
             # calculate cadence normally - warning above doesn't exit
             cadence = np.median(np.diff(time)) * 86400.0  # seconds
             self.nyquist = 1e6 / (2.0 * cadence)
@@ -727,8 +739,11 @@ class Star:
         guess = [0.0, abs(region_pow.max()), self.numax_smooth,
                  (region_freq.max() - region_freq.min()) / models.SIGMA_TO_FWHM]
         ## court note: this func has a flat value that should really be zero but is allowed to vary
+        # popt, _ = curve_fit(models.gaussian, region_freq, region_pow, p0=guess, maxfev=1000,
+        #                      bounds=((-np.inf, 0.0, 0.01, 0.01), (np.inf, np.inf, np.inf, np.inf)))
         popt, _ = curve_fit(models.gaussian, region_freq, region_pow, p0=guess, maxfev=1000,
-                             bounds=((-np.inf, 0.0, 0.01, 0.01), (np.inf, np.inf, np.inf, np.inf)))
+                             bounds=((-np.inf, 0.0, region_freq.min(), 0.01), 
+                             (np.inf, np.inf, region_freq.max(), region_freq.max() - region_freq.min()))) # the centre has to stay inside the fitted region
         self.numax_gauss, self.numax_gauss_sigma = popt[2], popt[3]
         self.numax_gauss_fwhm = models.fwhm_from_sigma(popt[3])
         self.plot_data["global"] = {"region_freq": region_freq, "region_pow": region_pow, "gauss": popt}
@@ -891,16 +906,30 @@ class Star:
                 "numax_smooth": self.numax_smooth, "numax_gauss": self.numax_gauss, "dnu": self.dnu,
                 "global": self.plot_data["global"], "acf": self.plot_data["acf"]}
 
+    # def _next_numax(self):
+    #     """numax0 for the next pass. numax_smooth is preferred, but if it sits at an edge of the
+    #     excess window (usually the low-frequency edge, where background leaks in) it is replaced by
+    #     numax_gauss. Returns (value, which), or (None, None) if both are at the edge."""
+    #     lo, hi = self.ps_mask
+    #     edge = EDGE_FRAC * (hi - lo)
+    #     for name, value in (("numax_smooth", self.numax_smooth), ("numax_gauss", self.numax_gauss)):
+    #         if lo + edge < value < hi - edge:
+    #             return value, name
+    #     return None, None
+
     def _next_numax(self):
-        """numax0 for the next pass. numax_smooth is preferred, but if it sits at an edge of the
-        excess window (usually the low-frequency edge, where background leaks in) it is replaced by
-        numax_gauss. Returns (value, which), or (None, None) if both are at the edge."""
+        """numax0 for the next pass. numax_smooth is used unless it sits at an edge of the excess window (an argmax stuck at an
+        edge usually means background leaking in); then a credible numax_gauss (centre inside the window, narrower than half of
+        it) is used even if it is close to an edge. Returns (value, which), or (None, None) if neither can be used."""
         lo, hi = self.ps_mask
         edge = EDGE_FRAC * (hi - lo)
-        for name, value in (("numax_smooth", self.numax_smooth), ("numax_gauss", self.numax_gauss)):
-            if lo + edge < value < hi - edge:
-                return value, name
-        return None, None
+        if lo + edge < self.numax_smooth < hi - edge:
+            return self.numax_smooth, "numax_smooth"
+        if lo < self.numax_gauss < hi and self.numax_gauss_sigma < (hi - lo) / 2:
+            return self.numax_gauss, "numax_gauss"
+        if self.numax_smooth >= hi - edge:
+            return self.numax_smooth, "numax_smooth"   # the peak runs off the high-frequency end: re-centring on it moves the window towards it
+        return None, None                               # smooth stuck at the low edge and no credible Gaussian
 
     def sp_smooth(self, y, resolution=None):
         """Smooth y with the --sp box (a fraction of the expected dnu), as done for the ACF input.
@@ -1037,8 +1066,11 @@ class Star:
         numax_smooth = region_freq[np.argmax(region_pow)]
         guess = [0.0, abs(region_pow.max()), numax_smooth,
                  (region_freq.max() - region_freq.min()) / models.SIGMA_TO_FWHM]
+        # popt, _ = curve_fit(models.gaussian, region_freq, region_pow, p0=guess, maxfev=1000,
+        #                      bounds=((-np.inf, 0.0, 0.01, 0.01), (np.inf, np.inf, np.inf, np.inf)))
         popt, _ = curve_fit(models.gaussian, region_freq, region_pow, p0=guess, maxfev=1000,
-                             bounds=((-np.inf, 0.0, 0.01, 0.01), (np.inf, np.inf, np.inf, np.inf)))
+                        bounds=((-np.inf, 0.0, region_freq.min(), 0.01), 
+                        (np.inf, np.inf, region_freq.max(), region_freq.max() - region_freq.min())))
 
         smoothed = self.sp_smooth(bg_div, resolution) # same --sp rule as the main fit
         chunk = smoothed[region]
